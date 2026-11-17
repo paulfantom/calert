@@ -86,10 +86,11 @@ Example:
 |  `providers.<room_name>.max_idle_conns` 	| Maximum Keep Alive connections to keep in the pool.  	| yes | `50` |
 |  `providers.<room_name>.timeout` 	| Timeout for making HTTP requests to the webhook URL.  	| yes | `30s` |
 |  `providers.<room_name>.template` 	| Template for rendering a formatted Alert notification.  	| yes | `static/message.tmpl` |
-|  `providers.<room_name>.thread_ttl` 	| Group-state retention period. It does not rotate a recurring GroupKey into a new Chat thread.	| yes | `12h` |
+|  `providers.<room_name>.thread_ttl` 	| Group-state retention period. Rotates a recurring GroupKey into a new Chat thread only with `thread_rotation`.	| yes | `12h` |
 |  `providers.<room_name>.proxy_url` 	| Specify `proxy_url` as your proxy endpoint to route all HTTP requests to the provider via a proxy. | no | - |
 |  `providers.<room_name>.threaded_replies` 	| Whether to send threaded replies or not. Group mode always threads. | no | false |
 |  `providers.<room_name>.threading_mode` 	| `alert` (default) uses deterministic per-alert lifecycle keys. `group` uses one thread per Alertmanager GroupKey. | no | `alert` |
+|  `providers.<room_name>.thread_rotation` 	| Group mode only: start a new thread for a GroupKey that has been silent for `thread_ttl`. | no | false |
 |  `providers.<room_name>.dedup_window` 	| Group-mode window for sequential identical payloads after successful delivery. | no | `2m` |
 |  `providers.<room_name>.max_alerts_per_message` 	| Maximum alert sections in a group card. | no | `10` |
 |  `providers.<room_name>.redis.*` 	| Optional Redis address, password, db, and key_prefix for shared group state. | no | - |
@@ -180,7 +181,7 @@ receivers:
 
 ### Understanding repeat_interval
 
-Alertmanager's `repeat_interval` controls how often alerts are re-sent while still firing. Deterministic thread keys keep the same alert lifecycle in the same thread and do not rotate when `thread_ttl` elapses. In group mode, `thread_ttl` controls only retention of deduplication and resolved-status state.
+Alertmanager's `repeat_interval` controls how often alerts are re-sent while still firing. Deterministic thread keys keep the same alert lifecycle in the same thread and do not rotate when `thread_ttl` elapses. In group mode, `thread_ttl` controls only retention of deduplication and resolved-status state, unless `thread_rotation` is enabled: then a group that has not posted for `thread_ttl` starts a new thread, so keep `repeat_interval` shorter than `thread_ttl`.
 
 If you want fewer repeated messages:
 - Increase `repeat_interval` in Alertmanager config

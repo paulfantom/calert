@@ -33,9 +33,11 @@ type GoogleChatManager struct {
 	threadedReplies bool
 	threadingMode   string
 	threadTTL       time.Duration
+	threadRotation  bool
 	dedupWindow     time.Duration
 	maxAlertsPerMsg int
 	groupStore      groupStateStore
+	now             func() time.Time
 }
 
 const (
@@ -60,6 +62,9 @@ type GoogleChatOpts struct {
 	ThreadTTL       time.Duration
 	ThreadedReplies bool
 	ThreadingMode   string
+	// ThreadRotation starts a new thread for a group that has been silent
+	// for ThreadTTL. Group mode only.
+	ThreadRotation  bool
 	DedupWindow     time.Duration
 	MaxAlertsPerMsg int
 	RetryMax        int
@@ -206,8 +211,10 @@ func NewGoogleChat(opts GoogleChatOpts) (*GoogleChatManager, error) {
 		threadedReplies: opts.ThreadedReplies,
 		threadingMode:   opts.ThreadingMode,
 		threadTTL:       opts.ThreadTTL,
+		threadRotation:  opts.ThreadRotation,
 		dedupWindow:     opts.DedupWindow,
 		maxAlertsPerMsg: opts.MaxAlertsPerMsg,
+		now:             time.Now,
 	}
 	if mgr.threadingMode == "" {
 		mgr.threadingMode = ThreadingModeAlert
@@ -278,9 +285,8 @@ func (m *GoogleChatManager) Push(ctx context.Context, payload providers.WebhookP
 // pushGroup posts one aggregated message per webhook payload into the
 // group's deterministic thread.
 func (m *GoogleChatManager) pushGroup(ctx context.Context, payload providers.WebhookPayload) error {
-	now := time.Now()
+	now := m.now()
 	hash := stateHash(payload)
-	threadKey := threadKeyForGroup(m.room, payload.GroupKey)
 
 	m.lo.Info("dispatching group notification to google chat", "group_key", payload.GroupKey, "count", len(payload.Alerts))
 
@@ -293,6 +299,12 @@ func (m *GoogleChatManager) pushGroup(ctx context.Context, payload providers.Web
 		m.metrics.Increment(fmt.Sprintf(`alerts_deduplicated_total{provider="%s", room="%s"}`, m.ID(), m.Room()))
 		return nil
 	}
+
+	var epoch time.Time
+	if m.threadRotation {
+		epoch = threadEpochOf(previous, payload, now)
+	}
+	threadKey := threadKeyForEpoch(m.room, payload.GroupKey, epoch)
 
 	tmplCtx := buildGroupContext(payload, threadKey, m.maxAlertsPerMsg, previous.lastStatuses)
 	if len(tmplCtx.Alerts) == 0 && tmplCtx.TruncatedAlerts == 0 {
@@ -316,11 +328,12 @@ func (m *GoogleChatManager) pushGroup(ctx context.Context, payload providers.Web
 		}
 	}
 
-	completedAt := time.Now()
+	completedAt := m.now()
 	if err := m.groupStore.commit(ctx, m.room, payload.GroupKey, groupState{
 		lastHash:     hash,
 		lastPost:     completedAt,
 		lastStatuses: statusesOf(payload.Alerts),
+		threadEpoch:  epoch,
 	}); err != nil {
 		m.lo.Warn("saving group dedup state failed after delivery", "error", err, "group_key", payload.GroupKey)
 		m.metrics.Increment(fmt.Sprintf(`group_dedup_store_errors_total{provider="%s", room="%s"}`, m.ID(), m.Room()))

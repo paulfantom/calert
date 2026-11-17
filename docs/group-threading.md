@@ -2,7 +2,8 @@
 
 Group threading sends each Alertmanager `GroupKey` to one stable Google Chat
 thread. A recurring payload for the same group reuses that thread. `thread_ttl`
-is only the retention period for dedup state. It does not rotate thread keys.
+is only the retention period for dedup state. It does not rotate thread keys
+unless [thread rotation](#thread-rotation) is enabled.
 
 ## When to use what
 
@@ -15,6 +16,27 @@ is only the retention period for dedup state. It does not rotate thread keys.
 Group mode uses a SHA-256 key derived from the receiver room and `GroupKey`.
 Redis keys use the same room-scoped digest, so raw GroupKeys never appear in
 Redis and two rooms cannot share state.
+
+## Thread rotation
+
+With `thread_rotation = true`, a group that has not posted for `thread_ttl`
+starts a new thread on its next notification, so a recurrence days later does
+not land in the old incident thread.
+
+| Situation | Thread |
+|-----------|--------|
+| Group keeps posting more often than `thread_ttl` | same |
+| Resolved, fires again within `thread_ttl` | same |
+| Resolved, fires again after `thread_ttl` | new |
+| State lost (restart, Redis outage) while the earliest alert is still in the group | same |
+
+The window slides: every delivered message restarts it. Keep Alertmanager's
+`repeat_interval` shorter than `thread_ttl`, otherwise a group whose earliest
+alert has resolved moves to a new thread on its next repeat.
+
+The thread is named after the earliest alert `startsAt` seen when the thread
+was opened and that name is kept in the group state. Without Redis, replicas
+keep separate state and can disagree once that alert has left the group.
 
 ## Delivery and deduplication
 
@@ -41,7 +63,8 @@ template path to preserve a custom template.
 type = "google_chat"
 endpoint = "https://chat.googleapis.com/v1/spaces/xxx/messages?key=...&token=..."
 threading_mode = "group"
-thread_ttl = "12h"              # state retention, not thread rotation
+thread_ttl = "12h"              # state retention; silence before a new thread with thread_rotation
+thread_rotation = false         # true: new thread after thread_ttl of silence
 dedup_window = "2m"
 max_alerts_per_message = 10
 

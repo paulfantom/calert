@@ -68,6 +68,7 @@ template = {{ $value.template | default "static/message.tmpl" | quote }}
 thread_ttl = {{ $value.thread_ttl | default "12h" | quote }}
 threaded_replies = {{ $value.threaded_replies | default false }}
 threading_mode = {{ $value.threading_mode | default "alert" | quote }}
+thread_rotation = {{ $value.thread_rotation | default false }}
 dedup_window = {{ $value.dedup_window | default "2m" | quote }}
 max_alerts_per_message = {{ $value.max_alerts_per_message | default 10 }}
 dry_run = {{ $value.dry_run | default false }}

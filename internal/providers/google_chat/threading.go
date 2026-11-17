@@ -15,11 +15,42 @@ import (
 	alertmgrtmpl "github.com/prometheus/alertmanager/template"
 )
 
-// threadKeyForGroup is stable for a room and Alertmanager group. threadTTL
-// controls state retention only; it never rolls a still-active group into a
-// different Google Chat thread.
+// threadKeyForGroup is stable for a room and Alertmanager group. Without
+// thread rotation, threadTTL controls state retention only; it never rolls a
+// group into a different Google Chat thread.
 func threadKeyForGroup(room, groupKey string) string {
 	return hashKey(room, groupKey)
+}
+
+// threadKeyForEpoch is the group thread key under thread rotation. A zero
+// epoch maps to the stable key, so state stored before rotation was enabled
+// keeps its thread.
+func threadKeyForEpoch(room, groupKey string, epoch time.Time) string {
+	if epoch.IsZero() {
+		return threadKeyForGroup(room, groupKey)
+	}
+	return hashKey(room, groupKey, epoch.UTC().Format(time.RFC3339Nano))
+}
+
+// threadEpochOf picks the epoch that names a group's thread. Stored state
+// wins, so the thread lives until the group has been silent for threadTTL and
+// the store forgets it. Without state the earliest alert start is used rather
+// than the clock, so a restart or a store outage lands in the same thread
+// while that alert is still in the group.
+func threadEpochOf(previous groupState, payload providers.WebhookPayload, now time.Time) time.Time {
+	if !previous.lastPost.IsZero() {
+		return previous.threadEpoch
+	}
+	var earliest time.Time
+	for _, a := range payload.Alerts {
+		if !a.StartsAt.IsZero() && (earliest.IsZero() || a.StartsAt.Before(earliest)) {
+			earliest = a.StartsAt
+		}
+	}
+	if earliest.IsZero() {
+		return now
+	}
+	return earliest
 }
 
 // threadKeyForAlert is the legacy per-alert thread key. StartsAt distinguishes
@@ -82,6 +113,8 @@ type groupState struct {
 	lastHash     string
 	lastPost     time.Time
 	lastStatuses map[string]string
+	// threadEpoch names the group's current thread under thread rotation.
+	threadEpoch time.Time
 }
 
 func statusesOf(alerts []alertmgrtmpl.Alert) map[string]string {

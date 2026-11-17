@@ -25,6 +25,7 @@ type redisGroupState struct {
 	Hash     string            `json:"hash"`
 	LastPost string            `json:"last_post"`
 	Statuses map[string]string `json:"statuses"`
+	Epoch    time.Time         `json:"thread_epoch,omitzero"`
 }
 
 // commitStateScript compares fixed-width nanosecond strings lexicographically.
@@ -80,6 +81,7 @@ func (r *redisStore) inspect(ctx context.Context, room, groupKey, hash string, n
 		lastHash:     stored.Hash,
 		lastPost:     time.Unix(0, lastPost),
 		lastStatuses: stored.Statuses,
+		threadEpoch:  stored.Epoch,
 	}
 	return state, state.lastHash == hash && now.Sub(state.lastPost) < window, nil
 }
@@ -90,6 +92,7 @@ func (r *redisStore) commit(ctx context.Context, room, groupKey string, state gr
 		Hash:     state.lastHash,
 		LastPost: lastPost,
 		Statuses: state.lastStatuses,
+		Epoch:    state.threadEpoch,
 	})
 	if err != nil {
 		return fmt.Errorf("encoding group state: %w", err)
